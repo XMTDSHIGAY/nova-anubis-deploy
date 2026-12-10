@@ -128,6 +128,12 @@ function lz(h){let b=0;for(const ch of h){const v=parseInt(ch,16);if(v===0){b+=4
 </script></body></html>`;
 
 const server = http.createServer((req, res) => {
+  // debug: 查看 STATIC_ROOT 实际内容 (临时排查 404)
+  if (req.url === '/__debug_ls') {
+    let out = 'STATIC_ROOT=' + STATIC_ROOT + '\n';
+    try { out += fs.readdirSync(STATIC_ROOT).join('\n'); } catch (e) { out += 'ERR: ' + e.message; }
+    res.writeHead(200, {'Content-Type':'text/plain'}); return res.end(out);
+  }
   const cookies = parseCookies(req);
   // 1) 已有有效会话 → 放行到 nginx
   if (verifySession(cookies[COOKIE + '_ok'])) return serveStatic(req, res);
