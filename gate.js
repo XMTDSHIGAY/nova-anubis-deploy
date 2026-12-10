@@ -59,18 +59,34 @@ function parseCookies(req) {
   return out;
 }
 
-// 代理到 nginx 后端
-function proxy(req, res) {
-  const opts = {
-    hostname: BACKEND, port: BACKEND_PORT, path: req.url, method: req.method,
-    headers: { ...req.headers, host: BACKEND + ':' + BACKEND_PORT },
-  };
-  const up = http.request(opts, (r) => {
-    res.writeHead(r.statusCode, r.headers);
-    r.pipe(res);
+// 直接伺服静态文件 (去掉 nginx 后端, 避免 backend error; 单进程更稳)
+const STATIC_ROOT = process.env.STATIC_ROOT || '/app/site';
+const MIME = {
+  '.html':'text/html; charset=utf-8','.css':'text/css','.js':'application/javascript',
+  '.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg',
+  '.gif':'image/gif','.svg':'image/svg+xml','.ico':'image/x-icon','.webp':'image/webp',
+  '.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf','.txt':'text/plain',
+  '.xml':'application/xml','.pdf':'application/pdf','.mp4':'video/mp4','.webm':'video/webm'
+};
+function serveStatic(req, res) {
+  let p = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (p.endsWith('/')) p += 'index.html';
+  const file = path.normalize(path.join(STATIC_ROOT, p));
+  if (!file.startsWith(path.normalize(STATIC_ROOT))) { res.writeHead(403); return res.end('forbidden'); }
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      // 目录 → 试 index.html; 都没有 → 404
+      const idx = path.join(file, 'index.html');
+      fs.readFile(idx, (e2, d2) => {
+        if (e2) { res.writeHead(404, {'Content-Type':'text/plain'}); return res.end('404 not found'); }
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}); res.end(d2);
+      });
+      return;
+    }
+    const ext = path.extname(file).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    res.end(data);
   });
-  up.on('error', () => { res.writeHead(502); res.end('backend error'); });
-  req.pipe(up);
 }
 
 // 验证页 (客户端算 PoW, 通过后设 cookie 并刷新)
@@ -114,13 +130,13 @@ function lz(h){let b=0;for(const ch of h){const v=parseInt(ch,16);if(v===0){b+=4
 const server = http.createServer((req, res) => {
   const cookies = parseCookies(req);
   // 1) 已有有效会话 → 放行到 nginx
-  if (verifySession(cookies[COOKIE + '_ok'])) return proxy(req, res);
+  if (verifySession(cookies[COOKIE + '_ok'])) return serveStatic(req, res);
   // 2) 提交了 PoW nonce → 校验
   if (cookies[COOKIE] !== undefined) {
     if (validNonce(cookies[COOKIE])) {
       const sess = sign();
       res.setHeader('Set-Cookie', `${COOKIE}_ok=${sess};path=/;max-age=604800;SameSite=Lax`);
-      return proxy(req, res);
+      return serveStatic(req, res);
     }
   }
   // 3) 无有效凭证 → 甩验证页 (curl/AI 只能拿到这个, 拿不到真实内容)
