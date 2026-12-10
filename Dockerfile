@@ -1,24 +1,27 @@
-# nginx + Anubis PoW gate — blocks AI crawlers from scraping site content
-# Base: official Anubis image (has Anubis binary + challenge assets)
-FROM ghcr.io/teekennedy/anubis:latest
+# nginx (伺服站点) + 服务器侧 PoW 验证门 (挡 AI 爬虫)
+# Base: node:20-alpine (公共镜像) — 自写 PoW 门, 不依赖私有 Anubis
+FROM node:20-alpine
 
-USER root
+# 安装 nginx
+RUN apk add --no-cache nginx \
+    && rm -f /etc/nginx/conf.d/default.conf
 
-# Install nginx (alpine base). Fallback to apt if not alpine.
-RUN (apk add --no-cache nginx 2>/dev/null || (apt-get update && apt-get install -y nginx)) \
-    && rm -f /etc/nginx/conf.d/default.conf 2>/dev/null || true
+WORKDIR /app
 
-# Copy the static site
-COPY site/ /usr/share/nginx/html/
+# PoW 验证门服务 (Anubis 等效, 挡 curl/AI 拿不到内容)
+COPY gate.js /app/gate.js
 
-# Copy nginx server config
+# nginx 伺服配置
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-# Copy startup script (runs nginx backend + Anubis gate)
+# 静态站点内容
+COPY site/ /usr/share/nginx/html/
+
+# 启动脚本 (nginx 后端 + PoW 门前端)
 COPY start.sh /start.sh
 RUN chmod +x /start.sh
 
-# Render injects PORT env; Anubis listens on it, proxies to nginx on 127.0.0.1:80
+# Render 注入 PORT; PoW 门监听它, 校验后代理到 nginx(127.0.0.1:80)
 EXPOSE 8080
 
 CMD ["/start.sh"]
