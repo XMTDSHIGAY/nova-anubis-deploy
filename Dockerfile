@@ -1,27 +1,20 @@
-# nginx (伺服站点) + 服务器侧 PoW 验证门 (挡 AI 爬虫)
+# 服务器侧 PoW 验证门 + 静态站点伺服 (单进程 Node, 无 nginx 后端)
 # Base: node:20-alpine (公共镜像) — 自写 PoW 门, 不依赖私有 Anubis
 FROM node:20-alpine
 
-# 安装 nginx
-RUN apk add --no-cache nginx \
-    && rm -f /etc/nginx/conf.d/default.conf
-
 WORKDIR /app
 
-# PoW 验证门服务 (Anubis 等效, 挡 curl/AI 拿不到内容)
+# PoW 验证门 + 静态伺服 (验证通过后直接伺服站点, 无 backend error)
 COPY gate.js /app/gate.js
 
-# nginx 伺服配置
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# 静态站点内容 (gate.js 从 /app/site 伺服)
+COPY site/ /app/site/
 
-# 静态站点内容
-COPY site/ /usr/share/nginx/html/
-
-# 启动脚本 (nginx 后端 + PoW 门前端)
+# 启动脚本 (只跑 PoW 门, 单进程)
 COPY start.sh /start.sh
 RUN chmod +x /start.sh
 
-# Render 注入 PORT; PoW 门监听它, 校验后代理到 nginx(127.0.0.1:80)
+# Render 注入 PORT; PoW 门监听它, 验证通过后直接伺服 /app/site
 EXPOSE 8080
 
 CMD ["/start.sh"]
