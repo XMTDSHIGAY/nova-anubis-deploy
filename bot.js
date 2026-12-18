@@ -4,11 +4,22 @@ const WebSocket = require('ws');
 const APPID = "1906734963";
 const SECRET = "ZsCXsEaxLj8XxNoGiBe8d8eAhJvYBpU9";
 const WORKER_CMD = "https://nova.lovess.eu.cc/qq/cmd";
+const WORKER_STATUS = "https://nova.lovess.eu.cc/qq/status";
 const API_KEY = "83084db6db5b150292db73f0b8ffdca4e59b14dfd7db0e9f";
 
 let ACCESS_TOKEN = "", TOKEN_EXP = 0;
-let SEQ = null, SESSION_ID = "";
-let WS = null, HB = 41250, HB_TIMER = null;
+let SEQ = null, SESSION_ID = "", WS_STATE = "none";
+let WS = null, HB = 41250, HB_TIMER = null, HB_COUNT = 0, ERRS = "";
+
+async function report(st, extra) {
+  try {
+    await fetch(WORKER_STATUS, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Api-Key": API_KEY },
+      body: JSON.stringify({ st, t: Date.now(), seq: SEQ, session: SESSION_ID, hbc: HB_COUNT, ws: WS_STATE, extra: extra || "" }),
+    });
+  } catch (e) { /* ignore */ }
+}
 
 async function getToken(force) {
   if (!force && ACCESS_TOKEN && Date.now() < TOKEN_EXP - 120000) return ACCESS_TOKEN;
@@ -20,7 +31,6 @@ async function getToken(force) {
   const j = await r.json();
   ACCESS_TOKEN = j.access_token;
   TOKEN_EXP = Date.now() + (j.expires_in || 7000) * 1000;
-  console.log("[token] refreshed, len", ACCESS_TOKEN.length);
   return ACCESS_TOKEN;
 }
 
@@ -49,9 +59,9 @@ async function reply(channel, openid, msgId, content) {
       headers: { "Authorization": "QQBot " + tok, "Content-Type": "application/json" },
       body: JSON.stringify({ msg_type: 0, msg_id: msgId, content }),
     });
-    if (!r.ok) console.log("[reply] HTTP", r.status, (await r.text()).slice(0, 200));
+    if (!r.ok) report("reply_fail", r.status + ":" + (await r.text()).slice(0, 120));
   } catch (e) {
-    console.log("[reply] ERR", String(e));
+    report("reply_err", String(e));
   }
 }
 
@@ -59,12 +69,12 @@ function handle(ev) {
   const t = ev.t;
   if (t === "READY") {
     SESSION_ID = ev.d.session_id;
-    console.log("[READY]", ev.d.user.username, "session", SESSION_ID);
+    report("ready", String(ev.d.user.username));
     return;
   }
   if (t === "C2C_MESSAGE_CREATE") {
     const d = ev.d, author = d.author?.id || "", text = (d.content || "").trim();
-    console.log("[C2C]", author, text);
+    report("c2c", author + "|" + text.slice(0, 40));
     if (text.startsWith("/")) {
       runCmd(text, author).then(res => reply("c2c", author, d.id, res));
     }
@@ -73,7 +83,7 @@ function handle(ev) {
   if (t === "GROUP_AT_MESSAGE_CREATE") {
     const d = ev.d, author = d.author?.id || "";
     const text = (d.content || "").replace(/<@!?\d+>/g, "").trim();
-    console.log("[GROUP]", author, text);
+    report("group", author + "|" + text.slice(0, 40));
     if (text.startsWith("/")) {
       runCmd(text, author).then(res => reply("group", d.group_openid, d.id, res));
     }
@@ -81,45 +91,54 @@ function handle(ev) {
 }
 
 function connect() {
-  const ws = new WebSocket("wss://api.sgroup.qq.com/websocket");
+  let ws;
+  try { ws = new WebSocket("wss://api.sgroup.qq.com/websocket"); }
+  catch (e) { WS_STATE = "ctor_fail"; report("ws_fail", String(e)); setTimeout(connect, 10000); return; }
   WS = ws;
+  WS_STATE = "connecting";
   ws.on("open", async () => {
-    console.log("[open] connected");
+    WS_STATE = "open";
+    report("open");
     try {
       const tok = await getToken();
-      ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + tok, intents: 1025, shard: [0, 1] } }));
-      console.log("[identify] sent");
-    } catch (e) { console.log("[identify] ERR", String(e)); }
+      ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + APPID + ":" + SECRET, intents: 1025, shard: [0, 1] } }));
+      report("identified");
+    } catch (e) { report("id_fail", String(e)); }
   });
   ws.on("message", (raw) => {
     let m; try { m = JSON.parse(raw.toString()); } catch { return; }
     if (m.op === 10) {
       HB = m.d.heartbeat_interval;
-      console.log("[hello] hb", HB);
       if (HB_TIMER) clearInterval(HB_TIMER);
       HB_TIMER = setInterval(() => {
-        if (ws.readyState === 1) ws.send(JSON.stringify({ op: 1, d: SEQ }));
+        if (ws.readyState === 1) { ws.send(JSON.stringify({ op: 1, d: SEQ })); HB_COUNT++; }
       }, HB);
+      report("hello", HB);
     } else if (m.op === 0) {
       SEQ = m.s; handle(m);
-    } else if (m.op === 11) { /* hb ack */ }
-    else { console.log("[op" + m.op + "]", JSON.stringify(m).slice(0, 120)); }
+    } else if (m.op === 11) { /* ack */ }
+    else if (m.op === 9) {
+      report("rejected", JSON.stringify(m.d).slice(0, 80));
+    } else {
+      report("op" + m.op, JSON.stringify(m).slice(0, 100));
+    }
   });
   ws.on("close", (code) => {
-    console.log("[close]", code, "reconnect in 5s");
+    WS_STATE = "closed";
+    report("close", String(code));
     if (HB_TIMER) clearInterval(HB_TIMER);
     setTimeout(connect, 5000);
   });
-  ws.on("error", (e) => console.log("[wserr]", e.message));
+  ws.on("error", (e) => { WS_STATE = "error"; report("ws_err", String(e.message)); });
 }
 
-// 健康检查（Render 用）
 const http = require('http');
 http.createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "text/plain" });
-  res.end("qqbot alive");
+  res.end("qqbot alive " + WS_STATE);
 }).listen(process.env.PORT || 10000);
 
+report("start", "node " + process.version);
 connect();
 setInterval(() => getToken(true).catch(() => {}), 2 * 3600 * 1000);
-console.log("QQBot started");
+setInterval(() => report("tick", "ws=" + WS_STATE + " hb=" + HB_COUNT + " seq=" + SEQ), 45000);
