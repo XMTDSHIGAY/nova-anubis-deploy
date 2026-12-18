@@ -1,7 +1,7 @@
 // QQ Bot 网关客户端（Node，Render nova 服务）+ 完整状态日志
 const WebSocket = require('ws');
 const APPID = "1906734963";
-const SECRET = "ZsCXsEaxLj8XxNoGiBe8d8eAhJvYBpU9";
+const SECRET = "3UwOqIlEhAe8c6b6b6c8eAhElIqOwU3c";
 const WORKER_CMD = "https://nova.lovess.eu.cc/qq/cmd";
 const API_KEY = "83084db6db5b150292db73f0b8ffdca4e59b14dfd7db0e9f";
 
