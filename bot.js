@@ -83,7 +83,7 @@ function connect() {
     WS_STATE = "open"; L("ws open");
     try {
       const tok = await getToken();
-      ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + tok, intents: 4097, shard: [0, 1] } }));
+      ws.send(JSON.stringify({ op: 2, d: { token: "QQBot " + tok, intents: 5121, shard: [0, 1] } }));
       L("identify sent");
     } catch (e) { L("id fail " + e); }
   });
